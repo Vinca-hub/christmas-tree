@@ -135,6 +135,34 @@ test("URL 参数解析、默认回退、长度截断与 JSON 转义安全", () =
   assert.ok(escaped.includes("\\u003c/script\\u003e"));
 });
 
+test("舒缓《平安夜》八音盒乐谱完整、音高合理且支持自动播放解锁", () => {
+  const { SILENT_NIGHT_BEAT_SEC, SILENT_NIGHT_FREQ, SILENT_NIGHT_SCORE } = loadApi();
+
+  assert.ok(SILENT_NIGHT_BEAT_SEC >= 0.55 && SILENT_NIGHT_BEAT_SEC <= 0.8, "节拍应为舒缓慢板");
+  assert.ok(SILENT_NIGHT_SCORE.length >= 40, "应包含完整的《平安夜》旋律段落");
+
+  let totalBeats = 0;
+  let chordCount = 0;
+  for (const step of SILENT_NIGHT_SCORE) {
+    const [note, beats, chord] = step;
+    assert.ok(Object.hasOwn(SILENT_NIGHT_FREQ, note), `未知旋律音符: ${note}`);
+    assert.ok(beats > 0, "音符拍数必须大于 0");
+    totalBeats += beats;
+    if (chord) {
+      chordCount += 1;
+      for (const cNote of chord) {
+        assert.ok(Object.hasOwn(SILENT_NIGHT_FREQ, cNote), `未知和弦音符: ${cNote}`);
+      }
+    }
+  }
+  assert.ok(totalBeats >= 68 && totalBeats <= 74, `24 小节三拍子总拍数应约 71 拍，实际: ${totalBeats}`);
+  assert.ok(chordCount >= 20, "应配有柔和低音伴奏和弦");
+
+  assert.match(html, /WeixinJSBridgeReady/, "应兼容微信内置浏览器触发");
+  assert.match(html, /handleFirstUserGesture/, "应支持轻点屏幕任意位置开启音乐");
+  assert.match(html, /userMuted/, "用户手动暂停后不应被其他点击误重启");
+});
+
 test("螺旋丝带路径数学生成合理且无 NaN", () => {
   const { generateSpiralPoints, pointsToSmoothPath } = loadApi();
   const pts = generateSpiralPoints({
