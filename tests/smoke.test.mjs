@@ -56,6 +56,9 @@ test("核心文件存在且默认配置支持自定义送信人与倒计时", ()
   assert.equal(readme.includes("阿简"), false, "README.md 不应再硬编码阿简");
   assert.match(html, /送信人（可选，留空则不显示）/);
   assert.match(html, /greetingFromWrap\.hidden\s*=\s*!config\.from/);
+  assert.match(readme, /https:\/\/vinca-hub\.github\.io\/christmas-tree\//, "README 应包含在线体验入口");
+  assert.match(readme, /下载离线贺卡/, "README 应说明最稳的离线分享方式");
+  assert.match(readme, /iPhone/, "README 应包含 iPhone 音频说明");
 });
 
 test("零外部网络依赖且包含移动端与无障碍适配", () => {
@@ -135,8 +138,13 @@ test("URL 参数解析、默认回退、长度截断与 JSON 转义安全", () =
   assert.ok(escaped.includes("\\u003c/script\\u003e"));
 });
 
-test("舒缓《平安夜》八音盒乐谱完整、音高合理且支持自动播放解锁", () => {
-  const { SILENT_NIGHT_BEAT_SEC, SILENT_NIGHT_FREQ, SILENT_NIGHT_SCORE } = loadApi();
+test("舒缓《平安夜》八音盒乐谱完整且可离线合成有效 WAV 音频", () => {
+  const {
+    SILENT_NIGHT_BEAT_SEC,
+    SILENT_NIGHT_FREQ,
+    SILENT_NIGHT_SCORE,
+    buildSilentNightWavBuffer
+  } = loadApi();
 
   assert.ok(SILENT_NIGHT_BEAT_SEC >= 0.55 && SILENT_NIGHT_BEAT_SEC <= 0.8, "节拍应为舒缓慢板");
   assert.ok(SILENT_NIGHT_SCORE.length >= 40, "应包含完整的《平安夜》旋律段落");
@@ -158,6 +166,32 @@ test("舒缓《平安夜》八音盒乐谱完整、音高合理且支持自动�
   assert.ok(totalBeats >= 68 && totalBeats <= 74, `24 小节三拍子总拍数应约 71 拍，实际: ${totalBeats}`);
   assert.ok(chordCount >= 20, "应配有柔和低音伴奏和弦");
 
+  const wavBuf = buildSilentNightWavBuffer(11025);
+  const view = new DataView(wavBuf);
+  const riff = String.fromCharCode(view.getUint8(0), view.getUint8(1), view.getUint8(2), view.getUint8(3));
+  const wave = String.fromCharCode(view.getUint8(8), view.getUint8(9), view.getUint8(10), view.getUint8(11));
+  assert.equal(riff, "RIFF");
+  assert.equal(wave, "WAVE");
+  assert.equal(view.getUint32(24, true), 11025, "采样率应匹配参数");
+
+  const sampleCount = view.getUint32(40, true) / 2;
+  assert.ok(sampleCount > 11025 * 40, "WAV 时长应覆盖完整《平安夜》乐曲");
+
+  let sumSq = 0;
+  let maxAbs = 0;
+  for (let i = 0; i < sampleCount; i++) {
+    const v = view.getInt16(44 + i * 2, true) / 32768;
+    sumSq += v * v;
+    const a = Math.abs(v);
+    if (a > maxAbs) maxAbs = a;
+  }
+  const rms = Math.sqrt(sumSq / sampleCount);
+  assert.ok(rms > 0.08 && rms < 0.6, `RMS 响度应适中且不静音，实际: ${rms.toFixed(3)}`);
+  assert.ok(maxAbs >= 0.8 && maxAbs <= 0.9, `峰值归一化应处于 0.8~0.9，实际: ${maxAbs.toFixed(3)}`);
+
+  assert.match(html, /<audio[^>]+id="bgm-audio"[^>]+playsinline/, "应使用原生 <audio playsinline>");
+  assert.match(html, /audioSession\.type\s*=\s*"playback"/, "应设置 iOS playback 媒体会话穿透静音键");
+  assert.match(html, /cloneAudio\.removeAttribute\("src"\)/, "下载离线贺卡时应移除临时 blob src");
   assert.match(html, /WeixinJSBridgeReady/, "应兼容微信内置浏览器触发");
   assert.match(html, /handleFirstUserGesture/, "应支持轻点屏幕任意位置开启音乐");
   assert.match(html, /userMuted/, "用户手动暂停后不应被其他点击误重启");
