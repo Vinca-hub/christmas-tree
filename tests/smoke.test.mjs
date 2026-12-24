@@ -1,0 +1,150 @@
+import test from "node:test";
+import assert from "node:assert/strict";
+import fs from "node:fs";
+import path from "node:path";
+import vm from "node:vm";
+import { fileURLToPath } from "node:url";
+
+const __dirname = path.dirname(fileURLToPath(import.meta.url));
+const rootDir = path.resolve(__dirname, "..");
+const htmlPath = path.join(rootDir, "index.html");
+const readmePath = path.join(rootDir, "README.md");
+
+const html = fs.readFileSync(htmlPath, "utf8");
+
+function extractInlineScript(source) {
+  const scripts = [...source.matchAll(/<script\b([^>]*)>([\s\S]*?)<\/script>/gi)];
+  const jsScript = scripts.find((m) => !/type\s*=\s*["']application\/json["']/i.test(m[1]));
+  assert.ok(jsScript, "应存在主内联 JavaScript 脚本");
+  return jsScript[2];
+}
+
+function loadApi() {
+  const code = extractInlineScript(html);
+  const context = vm.createContext({
+    URLSearchParams,
+    Date,
+    Math,
+    Object,
+    Array,
+    String,
+    Number,
+    Boolean,
+    JSON,
+    console
+  });
+  context.globalThis = context;
+  const compiled = new vm.Script(code, { filename: "index.html:inline.js" });
+  compiled.runInContext(context);
+  assert.ok(context.__CHRISTMAS_TREE_API__, "应暴露纯函数测试接口");
+  return context.__CHRISTMAS_TREE_API__;
+}
+
+test("核心文件存在且默认配置包含署名阿简与倒计时", () => {
+  assert.ok(fs.existsSync(htmlPath), "index.html 必须存在");
+  assert.ok(fs.existsSync(readmePath), "README.md 必须存在");
+
+  const cfgMatch = html.match(/<script\s+id="default-config"\s+type="application\/json">([\s\S]*?)<\/script>/i);
+  assert.ok(cfgMatch, "应包含 default-config JSON 块");
+  const cfg = JSON.parse(cfgMatch[1]);
+  assert.equal(cfg.from, "阿简");
+  assert.equal(cfg.countdown, true);
+  assert.equal(cfg.theme, "gold");
+});
+
+test("零外部网络依赖且包含移动端与无障碍适配", () => {
+  // 不应引用外部 script/link/img/audio/source 资源
+  const extAttrs = [...html.matchAll(/\b(?:src|href)\s*=\s*["']https?:\/\//gi)];
+  assert.equal(extAttrs.length, 0, "不应包含外部 http(s) 资源引用");
+
+  const extCssUrl = [...html.matchAll(/url\(\s*["']?https?:\/\//gi)];
+  assert.equal(extCssUrl.length, 0, "CSS 不应包含外部 url() 引用");
+
+  assert.match(html, /viewport-fit=cover/, "应支持刘海屏安全区");
+  assert.match(html, /100dvh/, "应使用移动端动态视口高度 100dvh");
+  assert.match(html, /safe-area-inset-bottom/, "应适配底部安全区");
+  assert.match(html, /prefers-reduced-motion/, "应尊重减弱动态效果偏好");
+});
+
+test("不含危险 innerHTML 拼接且内联脚本语法合法", () => {
+  assert.equal(/\.innerHTML\s*=/i.test(html), false, "不应使用 innerHTML 防止 XSS");
+  assert.equal(/\.outerHTML\s*=/i.test(html), false, "不应给 outerHTML 赋值");
+  assert.equal(/document\.write\s*\(/i.test(html), false, "不应使用 document.write");
+
+  const code = extractInlineScript(html);
+  assert.doesNotThrow(() => new vm.Script(code, { filename: "index.html:syntax" }));
+});
+
+test("下载离线贺卡逻辑清理运行时动态节点，避免二次打开重复叠加", () => {
+  assert.match(html, /cloneOrnaments\.textContent\s*=\s*""/, "应清空克隆出的装饰灯珠");
+  assert.match(html, /cloneThemeGrid\.textContent\s*=\s*""/, "应清空克隆出的主题按钮网格");
+  assert.match(html, /p\.setAttribute\("d",\s*""\)/, "应重置克隆出的丝带路径");
+});
+
+test("倒计时逻辑覆盖平时、平安夜、圣诞节当天与圣诞后跨年", () => {
+  const { getCountdownState } = loadApi();
+
+  const eve = getCountdownState(new Date(2026, 11, 24, 14, 48, 22));
+  assert.equal(eve.status, "eve");
+  assert.match(eve.label, /平安夜/);
+  assert.equal(eve.timeText, "09:11:38");
+
+  const today = getCountdownState(new Date(2026, 11, 25, 10, 0, 0));
+  assert.equal(today.status, "today");
+  assert.match(today.timeText, /圣诞快乐/);
+
+  const afterXmas = getCountdownState(new Date(2026, 11, 26, 0, 0, 0));
+  assert.equal(afterXmas.status, "upcoming");
+  assert.match(afterXmas.timeText, /^364天 00:00:00$/);
+
+  const normal = getCountdownState(new Date(2026, 11, 20, 12, 30, 0));
+  assert.equal(normal.status, "upcoming");
+  assert.equal(normal.timeText, "4天 11:30:00");
+});
+
+test("URL 参数解析、默认回退、长度截断与 JSON 转义安全", () => {
+  const { resolveConfig, escapeJsonForScript, THEME_KEYS } = loadApi();
+
+  assert.deepEqual(THEME_KEYS, ["gold", "pink", "ice", "emerald"]);
+
+  const fallback = resolveConfig({ from: "阿简", theme: "gold", countdown: true }, "?theme=unknown");
+  assert.equal(fallback.theme, "gold");
+  assert.equal(fallback.from, "阿简");
+  assert.equal(fallback.countdown, true);
+
+  const custom = resolveConfig(
+    { from: "阿简", theme: "gold", countdown: true },
+    "?to=" + encodeURIComponent("小明") + "&theme=pink&countdown=0&from=" + encodeURIComponent("阿简".repeat(20))
+  );
+  assert.equal(custom.to, "小明");
+  assert.equal(custom.theme, "pink");
+  assert.equal(custom.countdown, false);
+  assert.equal(custom.from.length, 20);
+
+  const escaped = escapeJsonForScript({ msg: "</script><img src=x>&test" });
+  assert.equal(escaped.includes("</script>"), false);
+  assert.ok(escaped.includes("\\u003c/script\\u003e"));
+});
+
+test("螺旋丝带路径数学生成合理且无 NaN", () => {
+  const { generateSpiralPoints, pointsToSmoothPath } = loadApi();
+  const pts = generateSpiralPoints({
+    cx: 300,
+    bottomY: 662,
+    topY: 96,
+    maxRadius: 204,
+    turns: 5.5,
+    steps: 240
+  });
+  assert.equal(pts.length, 241);
+  for (const p of pts) {
+    assert.ok(Number.isFinite(p.x) && Number.isFinite(p.y), "坐标不应出现 NaN 或 Infinity");
+  }
+  assert.ok(pts[0].y > pts[pts.length - 1].y, "路径应从树底向树顶攀升");
+  assert.ok(Math.abs(pts[pts.length - 1].x - 300) < 1, "顶部终点应收敛至中轴线");
+
+  const d = pointsToSmoothPath(pts);
+  assert.ok(d.startsWith("M "));
+  assert.ok(d.includes(" Q "));
+  assert.equal(/NaN|Infinity/.test(d), false);
+});
