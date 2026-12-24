@@ -40,16 +40,22 @@ function loadApi() {
   return context.__CHRISTMAS_TREE_API__;
 }
 
-test("核心文件存在且默认配置包含署名阿简与倒计时", () => {
+test("核心文件存在且默认配置支持自定义送信人与倒计时", () => {
   assert.ok(fs.existsSync(htmlPath), "index.html 必须存在");
   assert.ok(fs.existsSync(readmePath), "README.md 必须存在");
 
   const cfgMatch = html.match(/<script\s+id="default-config"\s+type="application\/json">([\s\S]*?)<\/script>/i);
   assert.ok(cfgMatch, "应包含 default-config JSON 块");
   const cfg = JSON.parse(cfgMatch[1]);
-  assert.equal(cfg.from, "阿简");
+  assert.equal(cfg.from, "");
   assert.equal(cfg.countdown, true);
   assert.equal(cfg.theme, "gold");
+
+  const readme = fs.readFileSync(readmePath, "utf8");
+  assert.equal(html.includes("阿简"), false, "index.html 不应再硬编码阿简");
+  assert.equal(readme.includes("阿简"), false, "README.md 不应再硬编码阿简");
+  assert.match(html, /送信人（可选，留空则不显示）/);
+  assert.match(html, /greetingFromWrap\.hidden\s*=\s*!config\.from/);
 });
 
 test("零外部网络依赖且包含移动端与无障碍适配", () => {
@@ -107,19 +113,22 @@ test("URL 参数解析、默认回退、长度截断与 JSON 转义安全", () =
 
   assert.deepEqual(THEME_KEYS, ["gold", "pink", "ice", "emerald"]);
 
-  const fallback = resolveConfig({ from: "阿简", theme: "gold", countdown: true }, "?theme=unknown");
+  const fallback = resolveConfig({ from: "", theme: "gold", countdown: true }, "?theme=unknown");
   assert.equal(fallback.theme, "gold");
-  assert.equal(fallback.from, "阿简");
+  assert.equal(fallback.from, "");
   assert.equal(fallback.countdown, true);
 
   const custom = resolveConfig(
-    { from: "阿简", theme: "gold", countdown: true },
+    { from: "", theme: "gold", countdown: true },
     "?to=" + encodeURIComponent("小明") + "&theme=pink&countdown=0&from=" + encodeURIComponent("阿简".repeat(20))
   );
   assert.equal(custom.to, "小明");
   assert.equal(custom.theme, "pink");
   assert.equal(custom.countdown, false);
   assert.equal(custom.from.length, 20);
+
+  const clearedFrom = resolveConfig({ from: "旧送信人", theme: "gold", countdown: true }, "?from=");
+  assert.equal(clearedFrom.from, "");
 
   const escaped = escapeJsonForScript({ msg: "</script><img src=x>&test" });
   assert.equal(escaped.includes("</script>"), false);
